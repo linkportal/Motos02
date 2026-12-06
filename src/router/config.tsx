@@ -32,6 +32,7 @@ import AdminCrmInbox from "../pages/admin/crm/inbox/page";
 import AdminCrmWhatsApp from "../pages/admin/crm/whatsapp/page";
 import AdminDatabase from "../pages/admin/database/page";
 import AdminBackup from "../pages/admin/backup/page";
+import AdminDeploy from "../pages/admin/deploy/page";
 import AdminSettings from "../pages/admin/settings/page";
 import AdminFinance from "../pages/admin/finance/page";
 import AdminCoupons from "../pages/admin/coupons/page";
@@ -276,6 +277,10 @@ const routes: RouteObject[] = [
   {
     path: "/admin/backup",
     element: <AdminGuard><AdminBackup /></AdminGuard>,
+  },
+  {
+    path: "/admin/deploy",
+    element: <AdminGuard><AdminDeploy /></AdminGuard>,
   },
   {
     path: "/admin/settings",

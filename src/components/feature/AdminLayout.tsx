@@ -141,6 +141,7 @@ const navGroups: NavGroup[] = [
     items: [
       { to: '/admin/database', label: 'Banco de Dados', icon: 'ri-database-2-line' },
       { to: '/admin/backup', label: 'Backup e Restauração', icon: 'ri-download-cloud-2-line' },
+      { to: '/admin/deploy', label: 'Deploy / Publicar', icon: 'ri-rocket-2-line' },
       { to: '/admin/settings', label: 'Configurações', icon: 'ri-settings-3-line' },
     ],
   },

@@ -9,5 +9,13 @@ module.exports = {
       autorestart: true,
       max_restarts: 10,
     },
+    {
+      name: 'motos02-deploy-agent',
+      script: './scripts/deploy-agent.cjs',
+      cwd: __dirname,
+      interpreter: 'node',
+      autorestart: true,
+      max_restarts: 10,
+    },
   ],
 };
