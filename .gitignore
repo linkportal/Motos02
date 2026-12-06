@@ -1,0 +1,36 @@
+# Dependências
+node_modules/
+
+# Build
+out/
+dist/
+
+# Variáveis de ambiente locais
+.env
+.env.*
+!.env.example
+
+# Logs
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+
+# Agente de deploy local
+.deploy-token
+deploy-agent.log
+
+# Backups locais (grandes, não versionar)
+_Bak/
+
+# Sistema / editor
+Thumbs.db
+.DS_Store
+.vscode/
+.idea/
+*.tsbuildinfo
+.cache/
+
+# Netlify
+.netlify/
