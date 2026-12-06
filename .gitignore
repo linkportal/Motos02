@@ -9,6 +9,8 @@ dist/
 .env
 .env.*
 !.env.example
+# Configuração pública usada no build do GitHub Pages (chave publishable, pública)
+!.env.production
 
 # Logs
 *.log
