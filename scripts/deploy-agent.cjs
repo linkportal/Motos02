@@ -67,10 +67,20 @@ function isLocalOrigin(origin) {
 }
 
 function authorize(req) {
-  const header = req.headers["x-deploy-token"];
-  if (header && safeEqual(header, TOKEN)) return true;
-  // O navegador envia Origin em POST; se for local, é a própria página do app.
-  return isLocalOrigin(req.headers.origin);
+  const origin = req.headers.origin || "";
+  const tokenOk =
+    !!req.headers["x-deploy-token"] && safeEqual(req.headers["x-deploy-token"], TOKEN);
+  const clientOk = req.headers["x-deploy-client"] === "motos02-painel";
+
+  // Sem Origin: chamadas de scripts/curl, liberadas somente com o token.
+  if (!origin) return tokenOk;
+
+  // Navegador na própria máquina pode chamar o agente diretamente.
+  if (isLocalOrigin(origin)) return true;
+
+  // Via proxy do Vite (localhost, IP da rede ou domínio): o proxy injeta o
+  // token e o painel envia o header x-deploy-client.
+  return tokenOk && clientOk;
 }
 
 /* ------------------------------------------------------------------ */

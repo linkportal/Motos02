@@ -1,11 +1,15 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 
 /**
- * Endereço do agente local de deploy (scripts/deploy-agent.cjs).
- * Pode ser trocado por VITE_DEPLOY_AGENT_URL no .env.
+ * Caminho usado para falar com o agente local de deploy.
+ *
+ * Por padrão usa "/deploy-api", que é um proxy do próprio Vite para
+ * http://127.0.0.1:3060. Assim o painel funciona tanto em localhost quanto
+ * quando o site é aberto por outro computador da rede (IP da máquina).
+ * VITE_DEPLOY_AGENT_URL permite apontar para outro endereço absoluto.
  */
 const AGENT_URL = (
-  (import.meta.env.VITE_DEPLOY_AGENT_URL as string | undefined) || 'http://127.0.0.1:3060'
+  (import.meta.env.VITE_DEPLOY_AGENT_URL as string | undefined) || '/deploy-api'
 ).replace(/\/+$/, '');
 
 export interface DeployChange {
@@ -70,6 +74,7 @@ async function request<T>(path: string, init: RequestOptions = {}, timeoutMs = 1
       signal: controller.signal,
       headers: {
         Accept: 'application/json',
+        'X-Deploy-Client': 'motos02-painel',
         ...(init.body ? { 'Content-Type': 'application/json' } : {}),
         ...(init.headers || {}),
       },
@@ -93,7 +98,7 @@ async function request<T>(path: string, init: RequestOptions = {}, timeoutMs = 1
     }
     if (err instanceof TypeError) {
       throw new Error(
-        `Não foi possível falar com o agente em ${AGENT_URL}. Verifique se ele está rodando (npm run deploy:agent).`,
+        `Não foi possível falar com o agente de deploy. Confira se o agente está rodando e se o site foi reiniciado (pm2 restart motos02 motos02-deploy-agent).`,
       );
     }
     throw err;

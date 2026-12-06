@@ -32,12 +32,26 @@ Sem PM2, em um terminal separado:
 npm run deploy:agent
 ```
 
+## Como o painel fala com o agente
+
+O painel **não** chama `http://127.0.0.1:3060` direto do navegador. Ele chama
+`/deploy-api/...` no **mesmo endereço em que o site foi aberto** e o Vite repassa
+para o agente local:
+
+```
+Navegador → http://<endereço-do-site>:3050/deploy-api → Vite → http://127.0.0.1:3060
+```
+
+Assim funciona tanto em `localhost` quanto pelo IP da máquina
+(ex.: `http://192.168.15.10:3050`), de qualquer computador da rede.
+A porta 3060 continua fechada para fora — não é preciso liberá-la no firewall.
+
 ## Portas
 
 | Serviço | Endereço |
 | --- | --- |
-| Site (Vite) | http://localhost:3050 |
-| Agente de deploy | http://127.0.0.1:3060 |
+| Site (Vite) | http://localhost:3050 (e `http://<IP-da-máquina>:3050` na rede) |
+| Agente de deploy | http://127.0.0.1:3060 (interno; o site faz o repasse) |
 
 Se a porta 3060 estiver ocupada, defina `DEPLOY_PORT` antes de iniciar o agente e
 `VITE_DEPLOY_AGENT_URL` no `.env` do site.
@@ -45,8 +59,9 @@ Se a porta 3060 estiver ocupada, defina `DEPLOY_PORT` antes de iniciar o agente 
 ## Segurança
 
 - O agente escuta **somente** em `127.0.0.1` — outras máquinas não conseguem acessá-lo.
-- O navegador só consegue disparar o deploy a partir de páginas locais
-  (`localhost` / `127.0.0.1`). Sites externos são recusados.
+- O Vite injeta o token (`.deploy-token`) no repasse apenas quando a requisição vem
+  de uma página do próprio site (`Origin` igual ao `Host`). Outro site não consegue
+  usar o proxy para publicar.
 - Para chamadas fora do navegador (curl, scripts), use o token em `.deploy-token`:
 
 ```powershell
@@ -64,3 +79,20 @@ O `.deploy-token` é gerado automaticamente na primeira execução e não vai pa
   continua rodando pelo servidor Vite desta máquina.
 - Se o push falhar por autenticação, rode `git push` uma vez no terminal para o
   Git Credential Manager guardar as credenciais.
+
+## Se o painel disser que o agente está desconectado
+
+No computador servidor:
+
+```powershell
+pm2 list                                  # motos02 e motos02-deploy-agent devem estar online
+pm2 restart motos02 motos02-deploy-agent  # aplica vite.config.ts e reinicia o agente
+```
+
+Teste pelo próprio site (de qualquer máquina da rede, trocando o IP):
+
+```
+http://192.168.15.10:3050/deploy-api/health
+```
+
+Deve responder um JSON com `"ok": true`.

@@ -108,14 +108,20 @@ export default function AdminDeploy() {
               </h2>
               <p className="text-xs text-foreground-500 mt-1 leading-relaxed break-all">
                 Endereço: <span className="font-mono text-foreground-700">{agentUrl}</span>
-                {' · '}ele roda neste computador e publica no repositório remoto configurado no projeto.
+                {' · '}o site repassa automaticamente para o agente local na porta 3060, então
+                funciona neste computador e também quando o painel é aberto por outro dispositivo da rede.
               </p>
               {online === false && (
                 <div className="mt-3 text-xs text-foreground-600 bg-background-100 border border-background-200/70 rounded-lg p-3 leading-relaxed">
-                  <p className="font-semibold text-foreground-800 mb-1">Para ligar o agente:</p>
+                  <p className="font-semibold text-foreground-800 mb-1">
+                    No computador onde o site está instalado:
+                  </p>
                   <p className="font-mono">npm run deploy:agent</p>
                   <p className="mt-1">ou, com o PM2 já configurado:</p>
-                  <p className="font-mono">pm2 start ecosystem.config.cjs --only motos02-deploy-agent</p>
+                  <p className="font-mono">pm2 restart motos02 motos02-deploy-agent</p>
+                  <p className="mt-2 text-foreground-500">
+                    Depois de mudar o vite.config.ts é preciso reiniciar o site (pm2 restart motos02).
+                  </p>
                 </div>
               )}
             </div>
