@@ -30,10 +30,10 @@ jobs:
       - name: Instalar dependências
         run: npm ci
 
-      - name: Build (base /Motos02/)
+      - name: Build (base /)
         run: npm run build
         env:
-          BASE_PATH: /Motos02/
+          BASE_PATH: /
 
       - name: Fallback de rotas (SPA) e Jekyll
         run: |
