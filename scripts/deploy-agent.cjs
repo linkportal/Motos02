@@ -22,16 +22,42 @@
 const http = require("node:http");
 const crypto = require("node:crypto");
 const fs = require("node:fs");
+const os = require("node:os");
 const path = require("node:path");
 const { execFile } = require("node:child_process");
 
 const ROOT = path.resolve(__dirname, "..");
 const HOST = process.env.DEPLOY_HOST || "127.0.0.1";
 const PORT = Number(process.env.DEPLOY_PORT || 3060);
-const VERSION = "1.0.0";
+const VERSION = "1.1.0";
 const TOKEN_FILE = path.join(ROOT, ".deploy-token");
 const MAX_OUTPUT = 6000;
 const LOCAL_ORIGIN = /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i;
+
+const BACKUP_DIR = path.join(ROOT, "backups", "code");
+const CODE_PS = path.join(__dirname, "code-backup.ps1");
+const BACKUP_NAME = /^[A-Za-z0-9._-]+\.zip$/;
+const REQUIRED_ENTRIES = ["package.json", "index.html", "src/main.tsx", "vite.config.ts"];
+const RESTORE_DENY_DIRS = new Set([
+  ".git",
+  "node_modules",
+  "out",
+  "dist",
+  "_Bak",
+  "backups",
+  ".vite",
+  "coverage",
+  ".cache",
+]);
+const RESTORE_DENY_FILES = new Set([
+  ".env",
+  ".env.local",
+  ".deploy-token",
+  "deploy-agent.log",
+  "Thumbs.db",
+  ".DS_Store",
+]);
+const RESTORE_DENY_PATTERNS = [/\.log$/i, /\.tsbuildinfo$/i];
 
 /* ------------------------------------------------------------------ */
 /* Token                                                               */
@@ -160,6 +186,286 @@ function parseCommit(stdout) {
     author: parts[3],
     date: parts[4],
   };
+}
+
+/* ------------------------------------------------------------------ */
+/* Código: backup, teste e restauração                                 */
+/* ------------------------------------------------------------------ */
+
+let codeBusy = false;
+
+/** Executa um comando guardando a saída inteira (para JSON do PowerShell). */
+function runFull(command, args, timeout = 240000) {
+  return new Promise((resolve) => {
+    execFile(
+      command,
+      args,
+      {
+        cwd: ROOT,
+        timeout,
+        windowsHide: true,
+        maxBuffer: 32 * 1024 * 1024,
+        env: { ...process.env, GIT_TERMINAL_PROMPT: "0" },
+      },
+      (error, stdout, stderr) => {
+        resolve({
+          ok: !error,
+          code: error ? (typeof error.code === "number" ? error.code : 1) : 0,
+          stdout: String(stdout || ""),
+          stderr: String(stderr || ""),
+        });
+      },
+    );
+  });
+}
+
+function runBackupScript(args, timeout = 300000) {
+  return runFull(
+    "powershell",
+    ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", CODE_PS, ...args],
+    timeout,
+  );
+}
+
+function readScriptJson(result) {
+  const text = result.stdout.trim();
+  const start = text.indexOf("{");
+  const end = text.lastIndexOf("}");
+  if (start < 0 || end < start) {
+    throw new Error(
+      tail(result.stderr || result.stdout || "Falha ao executar o script de backup.", 1000),
+    );
+  }
+  try {
+    return JSON.parse(text.slice(start, end + 1));
+  } catch {
+    throw new Error("O script de backup devolveu uma resposta inválida.");
+  }
+}
+
+function timestampForName(date = new Date()) {
+  const pad = (value) => String(value).padStart(2, "0");
+  return `${date.getFullYear()}${pad(date.getMonth() + 1)}${pad(date.getDate())}-${pad(
+    date.getHours(),
+  )}${pad(date.getMinutes())}${pad(date.getSeconds())}`;
+}
+
+function isDeniedRelative(relative) {
+  const normalized = String(relative || "").replace(/\\/g, "/");
+  const segments = normalized.split("/").filter(Boolean);
+  if (!segments.length) return true;
+  if (segments.some((segment) => RESTORE_DENY_DIRS.has(segment))) return true;
+  const leaf = segments[segments.length - 1];
+  if (RESTORE_DENY_FILES.has(leaf)) return true;
+  return RESTORE_DENY_PATTERNS.some((pattern) => pattern.test(leaf));
+}
+
+function listBackups() {
+  if (!fs.existsSync(BACKUP_DIR)) return [];
+  return fs
+    .readdirSync(BACKUP_DIR)
+    .filter((file) => BACKUP_NAME.test(file))
+    .map((file) => {
+      const full = path.join(BACKUP_DIR, file);
+      const stat = fs.statSync(full);
+      return {
+        name: file,
+        size: stat.size,
+        createdAt: stat.birthtime.toISOString(),
+      };
+    })
+    .sort((a, b) => (a.createdAt < b.createdAt ? 1 : -1));
+}
+
+/** Mantém os backups mais recentes e apaga os antigos (a pasta é local). */
+function pruneBackups(keep = 30) {
+  for (const backup of listBackups().slice(keep)) {
+    try {
+      fs.unlinkSync(path.join(BACKUP_DIR, backup.name));
+    } catch {
+      /* se não der para apagar, o próximo backup tenta de novo */
+    }
+  }
+}
+
+function resolveBackup(rawName) {
+  const name = path.basename(String(rawName || "").trim());
+  if (!BACKUP_NAME.test(name)) throw new Error("Nome de backup inválido.");
+  const full = path.join(BACKUP_DIR, name);
+  if (!fs.existsSync(full) || !fs.statSync(full).isFile()) {
+    throw new Error("Backup não encontrado.");
+  }
+  return { name, path: full };
+}
+
+function fileSha256(fullPath) {
+  return crypto.createHash("sha256").update(fs.readFileSync(fullPath)).digest("hex");
+}
+
+async function inspectZip(zipPath) {
+  const result = await runBackupScript(["-Action", "list", "-Zip", zipPath]);
+  if (!result.ok) {
+    throw new Error(tail(result.stderr || result.stdout || "Falha ao ler o .zip.", 1000));
+  }
+  const info = readScriptJson(result);
+  if (!info.ok || !Array.isArray(info.entries)) {
+    throw new Error("O arquivo não é um .zip válido.");
+  }
+  return info;
+}
+
+function walkProjectFiles(current = ROOT, acc = []) {
+  let items = [];
+  try {
+    items = fs.readdirSync(current, { withFileTypes: true });
+  } catch {
+    return acc;
+  }
+  for (const item of items) {
+    const full = path.join(current, item.name);
+    const relative = path.relative(ROOT, full).replace(/\\/g, "/");
+    if (isDeniedRelative(relative)) continue;
+    if (item.isDirectory()) walkProjectFiles(full, acc);
+    else if (item.isFile()) acc.push(relative);
+  }
+  return acc;
+}
+
+async function createCodeBackup(prefix = "codigo") {
+  fs.mkdirSync(BACKUP_DIR, { recursive: true });
+  const name = `${prefix}-${timestampForName()}.zip`;
+  const fullPath = path.join(BACKUP_DIR, name);
+
+  const result = await runBackupScript(["-Action", "create", "-Root", ROOT, "-Zip", fullPath]);
+  if (!result.ok) {
+    throw new Error(tail(result.stderr || result.stdout || "Falha ao criar o .zip.", 1000));
+  }
+  const created = readScriptJson(result);
+  if (!created.ok) throw new Error("Não foi possível criar o arquivo de backup.");
+
+  const inspected = await inspectZip(fullPath);
+  const stat = fs.statSync(fullPath);
+  const names = new Set((inspected.entries || []).map((entry) => entry.name));
+
+  pruneBackups();
+
+  return {
+    name,
+    size: stat.size,
+    sourceBytes: Number(created.sourceBytes || inspected.totalBytes || 0),
+    entries: Number(inspected.count || created.entries || 0),
+    createdAt: stat.birthtime.toISOString(),
+    required: REQUIRED_ENTRIES.map((entry) => ({ name: entry, present: names.has(entry) })),
+  };
+}
+
+function buildTestReport(info) {
+  const entries = Array.isArray(info.entries) ? info.entries : [];
+  const names = new Set(entries.map((entry) => entry.name));
+  const created = [];
+  const changed = [];
+  const ignored = [];
+  let unchanged = 0;
+
+  for (const entry of entries) {
+    if (isDeniedRelative(entry.name)) {
+      ignored.push(entry.name);
+      continue;
+    }
+    const dest = path.join(ROOT, entry.name);
+    if (!dest.startsWith(ROOT + path.sep)) {
+      ignored.push(entry.name);
+      continue;
+    }
+    if (!fs.existsSync(dest) || !fs.statSync(dest).isFile()) {
+      created.push(entry.name);
+      continue;
+    }
+    if (fileSha256(dest) === entry.sha256) unchanged += 1;
+    else changed.push(entry.name);
+  }
+
+  const localOnly = walkProjectFiles().filter((relative) => !names.has(relative));
+
+  return {
+    ok: true,
+    count: entries.length,
+    totalBytes:
+      Number(info.totalBytes || 0) || entries.reduce((sum, entry) => sum + (entry.size || 0), 0),
+    required: REQUIRED_ENTRIES.map((entry) => ({ name: entry, present: names.has(entry) })),
+    summary: {
+      new: created.length,
+      changed: changed.length,
+      unchanged,
+      ignored: ignored.length,
+      localOnly: localOnly.length,
+    },
+    created: created.slice(0, 80),
+    changed: changed.slice(0, 80),
+    localOnly: localOnly.slice(0, 80),
+  };
+}
+
+async function testCodeBackup(name) {
+  const file = resolveBackup(name);
+  const info = await inspectZip(file.path);
+  const report = buildTestReport(info);
+  const stat = fs.statSync(file.path);
+  return {
+    ...report,
+    backup: { name: file.name, size: stat.size, createdAt: stat.birthtime.toISOString() },
+  };
+}
+
+async function restoreCodeBackup(name) {
+  const file = resolveBackup(name);
+  const info = await inspectZip(file.path);
+
+  // Nunca sobrescreve o projeto sem antes guardar o estado atual.
+  const safety = await createCodeBackup("antes-restore");
+  const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "motos02-restore-"));
+
+  try {
+    const extracted = await runBackupScript([
+      "-Action",
+      "extract",
+      "-Zip",
+      file.path,
+      "-Dest",
+      tempDir,
+    ]);
+    if (!extracted.ok) {
+      throw new Error(tail(extracted.stderr || extracted.stdout || "Falha ao extrair o .zip.", 1000));
+    }
+
+    const written = [];
+    for (const entry of info.entries || []) {
+      if (isDeniedRelative(entry.name)) continue;
+      const source = path.join(tempDir, entry.name);
+      const dest = path.join(ROOT, entry.name);
+      if (!dest.startsWith(ROOT + path.sep)) continue;
+      if (!fs.existsSync(source) || !fs.statSync(source).isFile()) continue;
+      if (fs.existsSync(dest) && fs.statSync(dest).isFile() && fileSha256(dest) === entry.sha256) {
+        continue;
+      }
+      fs.mkdirSync(path.dirname(dest), { recursive: true });
+      fs.copyFileSync(source, dest);
+      written.push(entry.name);
+    }
+
+    const status = await git(["status", "--porcelain=v1"]);
+    return {
+      ok: true,
+      restored: file.name,
+      safetyBackup: safety.name,
+      written: written.length,
+      files: written.slice(0, 80),
+      gitChanges: parsePorcelain(status.output).slice(0, 80),
+      finishedAt: new Date().toISOString(),
+    };
+  } finally {
+    fs.rmSync(tempDir, { recursive: true, force: true });
+  }
 }
 
 /* ------------------------------------------------------------------ */
@@ -400,6 +706,117 @@ const server = http.createServer(async (req, res) => {
       } finally {
         deploying = false;
       }
+    }
+
+    if (url.pathname === "/backup/code" || url.pathname.startsWith("/backup/code/")) {
+      if (!authorize(req)) {
+        return send(
+          res,
+          401,
+          {
+            ok: false,
+            error:
+              "Não autorizado. Abra o painel na versão local do site ou envie o header x-deploy-token com o conteúdo de .deploy-token.",
+          },
+          origin,
+        );
+      }
+
+      if (req.method === "GET" && url.pathname === "/backup/code") {
+        return send(
+          res,
+          200,
+          { ok: true, dir: BACKUP_DIR, backups: listBackups(), required: REQUIRED_ENTRIES },
+          origin,
+        );
+      }
+
+      if (req.method === "GET" && url.pathname === "/backup/code/download") {
+        const file = resolveBackup(url.searchParams.get("name"));
+        const stat = fs.statSync(file.path);
+        res.writeHead(200, {
+          "Content-Type": "application/zip",
+          "Content-Length": stat.size,
+          "Content-Disposition": `attachment; filename="${file.name}"`,
+          "Cache-Control": "no-store",
+          ...corsHeaders(origin),
+        });
+        fs.createReadStream(file.path).pipe(res);
+        return undefined;
+      }
+
+      if (req.method === "POST" && url.pathname === "/backup/code/create") {
+        if (codeBusy) {
+          return send(
+            res,
+            409,
+            { ok: false, error: "Já existe um backup ou restauração em andamento." },
+            origin,
+          );
+        }
+        codeBusy = true;
+        try {
+          const backup = await createCodeBackup();
+          log(`backup do código criado: ${backup.name} (${backup.entries} arquivos)`);
+          return send(res, 200, { ok: true, backup }, origin);
+        } finally {
+          codeBusy = false;
+        }
+      }
+
+      if (req.method === "POST" && url.pathname === "/backup/code/test") {
+        let name = "";
+        try {
+          const raw = await readBody(req);
+          if (raw) name = String(JSON.parse(raw).name || "");
+        } catch {
+          /* corpo inválido: cai na validação abaixo */
+        }
+        if (!name) {
+          return send(res, 400, { ok: false, error: "Informe o nome do backup." }, origin);
+        }
+        const report = await testCodeBackup(name);
+        return send(res, 200, report, origin);
+      }
+
+      if (req.method === "POST" && url.pathname === "/backup/code/restore") {
+        let body = {};
+        try {
+          const raw = await readBody(req);
+          if (raw) body = JSON.parse(raw);
+        } catch {
+          /* corpo inválido: cai na validação abaixo */
+        }
+        if (String(body.confirm || "").trim().toUpperCase() !== "RESTAURAR") {
+          return send(
+            res,
+            400,
+            { ok: false, error: 'Confirmação inválida. Envie { "confirm": "RESTAURAR" }.' },
+            origin,
+          );
+        }
+        if (codeBusy) {
+          return send(
+            res,
+            409,
+            { ok: false, error: "Já existe um backup ou restauração em andamento." },
+            origin,
+          );
+        }
+        codeBusy = true;
+        try {
+          const result = await restoreCodeBackup(String(body.name || ""));
+          log(
+            `código restaurado de ${result.restored}: ${result.written} arquivo(s) ` +
+              `(segurança: ${result.safetyBackup})`,
+          );
+          return send(res, 200, result, origin);
+        } finally {
+          codeBusy = false;
+        }
+      }
+
+      return send(res, 404, { ok: false, error: "Rota de backup não encontrada." }, origin);
     }
 
     return send(res, 404, { ok: false, error: "Rota não encontrada." }, origin);

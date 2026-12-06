@@ -108,6 +108,33 @@ devolve 404). Opcionalmente, adicione os AAAA do GitHub Pages:
 Depois que o DNS propagar, o GitHub emite o certificado HTTPS
 (Settings → Pages → *Enforce HTTPS*).
 
+## Backup do código (somente na versão local)
+
+Em **Admin → Backup e Restauração** existe o card **Backup do código (.zip)**. Ele é
+executado pelo agente local, porque precisa ler os arquivos desta máquina — por isso
+não aparece funcional no site do GitHub Pages (lá o card só explica que é local).
+
+| Ação | O que faz |
+| --- | --- |
+| **Fazer backup do código** | Cria `backups/code/codigo-AAAAMMDD-HHMMSS.zip` e baixa o arquivo |
+| **Testar (sem alterar)** | Abre o .zip, confere o CRC de cada entrada e compara com o código atual: novos, alterados, iguais e arquivos só no projeto |
+| **Restaurar este backup** | Faz um backup automático do estado atual (`antes-restore-*.zip`), extrai o .zip para uma pasta temporária e sobrescreve os arquivos alterados |
+
+Regras de segurança:
+
+- O .zip **não** inclui `node_modules`, `out`, `dist`, `.git`, `_Bak`, `backups`,
+  `.env`, `.env.local`, `.deploy-token` nem logs. `.env.example` e `.env.production`
+  (chave pública) entram normalmente.
+- A restauração nunca escreve nesses caminhos e **não apaga** arquivos que existem no
+  projeto mas não estão no .zip — ela apenas cria/sobrescreve o que veio no arquivo.
+- Endpoints: `GET /backup/code`, `POST /backup/code/create`,
+  `GET /backup/code/download?name=...`, `POST /backup/code/test` e
+  `POST /backup/code/restore` (com `{"name":"...","confirm":"RESTAURAR"}`), todos via
+  `/deploy-api/...` e com o token injetado pelo Vite.
+- A pasta mantém os **30 backups mais recentes**; os mais antigos são apagados.
+- O script que monta/lê o .zip é `scripts/code-backup.ps1` (PowerShell + .NET, sem
+  dependências novas).
+
 ## Observações
 
 - O botão publica o **código**. Ele não faz build nem troca o site em produção: o site

@@ -36,6 +36,19 @@ function requestHostIsOrigin(originHeader: unknown, hostHeader: unknown): boolea
 }
 
 /**
+ * A requisição partiu de uma página do próprio site?
+ *
+ * POSTs e fetches same-origin mandam `Origin`; navegações e downloads por link
+ * mandam apenas `Referer`. Em ambos os casos o host precisa ser o mesmo do site.
+ */
+function requestComesFromSite(req: http.IncomingMessage): boolean {
+  const host = req.headers.host;
+  if (requestHostIsOrigin(req.headers.origin, host)) return true;
+  if (!req.headers.origin && requestHostIsOrigin(req.headers.referer, host)) return true;
+  return false;
+}
+
+/**
  * Repassa /deploy-api/* para o agente local em 127.0.0.1:3060.
  * Assim o painel funciona por localhost ou pelo IP da rede, enquanto a porta
  * 3060 continua fechada para fora.
@@ -54,7 +67,7 @@ function deployProxyPlugin() {
         const targetPath = url.slice("/deploy-api".length) || "/";
         const headers = { ...req.headers, host: agent.host };
         delete headers["x-deploy-token"];
-        if (requestHostIsOrigin(req.headers.origin, req.headers.host)) {
+        if (requestComesFromSite(req)) {
           const token = readDeployToken();
           if (token) headers["x-deploy-token"] = token;
         }

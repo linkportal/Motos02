@@ -25,6 +25,7 @@ deploy-agent.log
 
 # Backups locais (grandes, não versionar)
 _Bak/
+backups/
 
 # Sistema / editor
 Thumbs.db

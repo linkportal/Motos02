@@ -2,6 +2,7 @@ import { useState } from 'react';
 import AdminLayout from '@/components/feature/AdminLayout';
 import { saveTextFile } from '@/utils/download';
 import { formatDateTime } from '@/utils/text';
+import CodeBackupCard from './CodeBackupCard';
 import {
   useAdminBackup,
   type BackupFile,
@@ -475,26 +476,7 @@ export default function AdminBackup() {
         </section>
 
         {/* Código do projeto */}
-        <section className="bg-background-50 border border-background-200/70 rounded-xl p-5">
-          <div className="flex items-start gap-3">
-            <span className="w-11 h-11 rounded-full flex items-center justify-center bg-secondary-100 text-secondary-700 flex-shrink-0">
-              <i className="ri-code-s-slash-line text-lg"></i>
-            </span>
-            <div className="min-w-0">
-              <h2 className="font-heading font-semibold text-foreground-900 text-base">Código do projeto (.zip)</h2>
-              <p className="text-xs text-foreground-500 mt-1 leading-relaxed">
-                O código-fonte é baixado pela aba <strong>Code</strong> da plataforma (botão Download), que já gera o .zip
-                completo do projeto. Essa exportação é feita pela própria plataforma, não pela loja — um app publicado não
-                consegue re-empacotar o próprio código em tempo de execução.
-              </p>
-              <p className="text-xs text-foreground-500 mt-2 leading-relaxed">
-                Para <strong>restaurar</strong> um código, a plataforma mantém o <strong>histórico de versões</strong>: dá para
-                voltar a uma versão anterior por lá. A importação de um .zip externo (subir um projeto compactado) não é
-                suportada — nesse caso, os arquivos precisam ser enviados/colados individualmente.
-              </p>
-            </div>
-          </div>
-        </section>
+        <CodeBackupCard />
       </div>
     </AdminLayout>
   );
