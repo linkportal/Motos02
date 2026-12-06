@@ -73,10 +73,46 @@ Invoke-RestMethod -Method Post http://127.0.0.1:3060/deploy `
 
 O `.deploy-token` é gerado automaticamente na primeira execução e não vai para o Git.
 
+## Site público, domínio e GitHub Pages
+
+Além do site local (`:3050`), cada push no `main` publica uma versão estática no
+**GitHub Pages**, em **https://e-motos.net.br/**.
+
+- Workflow: `.github/workflows/deploy-pages.yml` — roda `npm ci`, `npm run build`
+  com `BASE_PATH=/`, copia `out/index.html` para `out/404.html` (rotas do SPA),
+  cria `.nojekyll` e publica `out/`.
+- `public/CNAME` contém `e-motos.net.br`; o domínio também está configurado em
+  GitHub → repo → Settings → Pages → Custom domain.
+- As variáveis usadas no build público estão em `.env.production`
+  (`VITE_PUBLIC_SUPABASE_URL` e a chave *publishable*). O `.env` local continua
+  fora do Git.
+
+### DNS no registro.br
+
+O domínio está registrado no **registro.br** e usa o DNS dele mesmo
+(`b.sec.dns.br` / `c.sec.dns.br`). Na zona DNS do domínio:
+
+| Nome | Tipo | Valor |
+| --- | --- | --- |
+| `e-motos.net.br` (raiz, sem nome) | A | `185.199.108.153` |
+| `e-motos.net.br` (raiz) | A | `185.199.109.153` |
+| `e-motos.net.br` (raiz) | A | `185.199.110.153` |
+| `e-motos.net.br` (raiz) | A | `185.199.111.153` |
+| `www` | CNAME | `linkportal.github.io` |
+
+Remova qualquer A antigo do domínio (hoje aponta para `52.37.165.222`, que
+devolve 404). Opcionalmente, adicione os AAAA do GitHub Pages:
+`2606:50c0:8000::153`, `2606:50c0:8001::153`, `2606:50c0:8002::153`,
+`2606:50c0:8003::153`.
+
+Depois que o DNS propagar, o GitHub emite o certificado HTTPS
+(Settings → Pages → *Enforce HTTPS*).
+
 ## Observações
 
 - O botão publica o **código**. Ele não faz build nem troca o site em produção: o site
-  continua rodando pelo servidor Vite desta máquina.
+  local continua rodando pelo servidor Vite desta máquina; o site público é
+  reconstruído pelo GitHub Actions a cada push.
 - Se o push falhar por autenticação, rode `git push` uma vez no terminal para o
   Git Credential Manager guardar as credenciais.
 
