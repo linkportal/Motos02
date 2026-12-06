@@ -191,17 +191,20 @@ export function useCodeBackup() {
       );
       const backup = data.backup;
       await refresh();
-      let outcome: SaveOutcome = 'triggered';
+      let outcome: SaveOutcome | null = null;
       try {
         outcome = await downloadBackup(backup.name);
       } catch (err) {
         setError(err instanceof Error ? err.message : 'O backup foi criado, mas o download falhou.');
       }
       if (mounted.current) {
+        const details = `${formatBytes(backup.size)}, ${backup.entries || 0} arquivos`;
         setNotice(
-          outcome === 'cancelled'
-            ? `Backup ${backup.name} criado no servidor. Download cancelado — use "Baixar" na lista.`
-            : `Backup ${backup.name} criado (${formatBytes(backup.size)}, ${backup.entries || 0} arquivos) e baixado.`,
+          outcome === null
+            ? `Backup ${backup.name} criado no servidor (${details}), mas o download falhou — use "Baixar .zip" na lista.`
+            : outcome === 'cancelled'
+              ? `Backup ${backup.name} criado no servidor (${details}). Download cancelado — use "Baixar .zip" na lista.`
+              : `Backup ${backup.name} criado (${details}) e baixado.`,
         );
       }
       return backup;
